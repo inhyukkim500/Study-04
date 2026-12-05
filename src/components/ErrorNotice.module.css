@@ -1,0 +1,14 @@
+.notice {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin: 12px 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--color-wrong);
+  background: var(--color-wrong-bg);
+}
+
+.message {
+  color: var(--color-wrong);
+  font-weight: 600;
+}

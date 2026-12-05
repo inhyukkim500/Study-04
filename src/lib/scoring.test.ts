@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCorrect, scoreAnswers } from './scoring';
+import { isCorrect, scoreAnswers, summarizeRecord } from './scoring';
 import { makeQuestion } from './testUtils';
 import { CATEGORIES } from './types';
 
@@ -39,5 +39,18 @@ describe('scoreAnswers', () => {
     expect(s.score).toBe(35);
     expect(s.correctByCategory).toEqual({ history: 5, science: 0, geography: 2, general: 0 });
     expect(s.totalByCategory).toEqual({ history: 5, science: 5, geography: 5, general: 5 });
+  });
+});
+
+describe('summarizeRecord', () => {
+  it('서버 기록의 점수와 카테고리별 개수로 요약을 만든다', () => {
+    const s = summarizeRecord({ score: 35, correctByCategory: { history: 5, science: 0, geography: 2, general: 0 } }, questions);
+    expect(s).toEqual({
+      score: 35,
+      correctCount: 7,
+      total: 20,
+      correctByCategory: { history: 5, science: 0, geography: 2, general: 0 },
+      totalByCategory: { history: 5, science: 5, geography: 5, general: 5 },
+    });
   });
 });

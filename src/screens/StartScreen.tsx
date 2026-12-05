@@ -1,25 +1,38 @@
 import { useId, useState, type FormEvent } from 'react';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { NICKNAME_MAX, NICKNAME_MIN, validateNickname } from '../lib/nickname';
 import styles from './StartScreen.module.css';
+
+export interface StartError {
+  message: string;
+  /** 같은 닉네임으로 다시 시도하면 될 수도 있는 오류(네트워크 등)인가 */
+  retryable: boolean;
+  /** 오류가 난 닉네임. 입력을 바꾸면 안내를 숨긴다. */
+  nickname: string;
+}
 
 interface Props {
   initialNickname: string;
   onStart: (nickname: string) => void;
   onShowLeaderboard: () => void;
+  /** 서버에서 문제를 받아 오는 중 */
+  busy?: boolean;
+  error?: StartError | null;
 }
 
-export function StartScreen({ initialNickname, onStart, onShowLeaderboard }: Props) {
+export function StartScreen({ initialNickname, onStart, onShowLeaderboard, busy = false, error = null }: Props) {
   const [input, setInput] = useState(initialNickname);
   const result = validateNickname(input);
+  const visibleError = error && error.nickname === input.trim() ? error : null;
   const messageId = useId();
   const inputId = useId();
   const isEmpty = input.trim() === '';
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (result.valid) onStart(result.value);
+    if (result.valid && !busy) onStart(result.value);
   }
 
   return (
@@ -54,9 +67,17 @@ export function StartScreen({ initialNickname, onStart, onShowLeaderboard }: Pro
           {result.valid ? '' : result.message}
         </p>
 
+        {visibleError && (
+          <ErrorNotice
+            message={visibleError.message}
+            onRetry={visibleError.retryable ? () => onStart(visibleError.nickname) : undefined}
+            retrying={busy}
+          />
+        )}
+
         <div className={styles.actions}>
-          <Button type="submit" block disabled={!result.valid}>
-            시작하기
+          <Button type="submit" block disabled={!result.valid || busy}>
+            {busy ? '문제를 받아 오는 중…' : '시작하기'}
           </Button>
           <Button variant="secondary" block onClick={onShowLeaderboard}>
             순위표 보기

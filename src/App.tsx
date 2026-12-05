@@ -1,75 +1,127 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import styles from './App.module.css';
-import rawQuestions from './data/questions.json';
-import { durationSec, gameReducer, initialGameState, isLastQuestion } from './lib/game';
-import { buildGame } from './lib/quiz';
-import { wrongAnswers } from './lib/review';
-import { scoreAnswers, type ScoreSummary } from './lib/scoring';
-import type { Question, ScoreRecord } from './lib/types';
+import { api, errorMessage, isRetryable } from './api/client';
+import type { FinishSessionResponse } from './lib/apiTypes';
+import { gameReducer, initialGameState, isLastQuestion } from './lib/game';
+import { wrongAnswersFromResults } from './lib/review';
+import { summarizeRecord } from './lib/scoring';
 import { LeaderboardScreen } from './screens/LeaderboardScreen';
 import { QuizScreen } from './screens/QuizScreen';
 import { ResultScreen } from './screens/ResultScreen';
-import { StartScreen } from './screens/StartScreen';
-import { loadLastNickname, localLeaderboardStore, saveLastNickname } from './storage/localStore';
+import { StartScreen, type StartError } from './screens/StartScreen';
+import { loadLastNickname, saveLastNickname } from './storage/localStore';
 
-const QUESTIONS = rawQuestions as Question[];
-const store = localLeaderboardStore;
-
-interface FinishedResult {
-  record: ScoreRecord;
-  summary: ScoreSummary;
-  rank: number;
-  totalRecords: number;
+interface QuizError {
+  message: string;
+  onRetry: () => void;
+  retryLabel?: string;
 }
 
 export default function App() {
   const [game, dispatch] = useReducer(gameReducer, initialGameState);
   const [nickname, setNickname] = useState(loadLastNickname);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
-  const [result, setResult] = useState<FinishedResult | null>(null);
-  // 마지막 문제에서 '결과 보기'가 두 번 눌려도 기록이 한 번만 저장되도록 막는다.
-  const savedRef = useRef(false);
+  /** 서버가 저장한 이번 판 기록과 순위 */
+  const [result, setResult] = useState<FinishSessionResponse | null>(null);
 
-  const startGame = useCallback((name: string) => {
+  const [starting, setStarting] = useState(false);
+  const [startError, setStartError] = useState<StartError | null>(null);
+  const [pending, setPending] = useState(false);
+  const [quizError, setQuizError] = useState<QuizError | null>(null);
+  // 상태 갱신이 렌더에 반영되기 전에 연타해도 요청이 두 번 나가지 않게 막는다.
+  const busyRef = useRef(false);
+
+  const goHome = useCallback(() => {
+    setShowLeaderboard(false);
+    setQuizError(null);
+    dispatch({ type: 'reset' });
+  }, []);
+
+  const startGame = useCallback(async (name: string) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     saveLastNickname(name);
     setNickname(name);
     setResult(null);
     setShowLeaderboard(false);
-    savedRef.current = false;
-    dispatch({ type: 'start', nickname: name, questions: buildGame(QUESTIONS), now: Date.now() });
+    setStartError(null);
+    setQuizError(null);
+    setStarting(true);
+    dispatch({ type: 'reset' }); // 문제를 받는 동안은 시작 화면에서 기다린다.
+    try {
+      const session = await api.createSession(name);
+      dispatch({
+        type: 'start',
+        sessionId: session.sessionId,
+        nickname: session.nickname,
+        questions: session.questions,
+      });
+    } catch (e) {
+      setStartError({ message: errorMessage(e), retryable: isRetryable(e), nickname: name });
+    } finally {
+      setStarting(false);
+      busyRef.current = false;
+    }
   }, []);
 
-  const handleAnswer = useCallback((choice: number) => dispatch({ type: 'answer', choice }), []);
+  /** 서버 요청을 보내고, 실패하면 안내와 함께 다시 시도(또는 처음으로) 버튼을 띄운다. */
+  const runQuizRequest = useCallback(
+    async (task: () => Promise<void>, retry: () => void) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setPending(true);
+      setQuizError(null);
+      try {
+        await task();
+      } catch (e) {
+        setQuizError(
+          isRetryable(e)
+            ? { message: errorMessage(e), onRetry: retry }
+            : { message: errorMessage(e), onRetry: goHome, retryLabel: '처음으로' },
+        );
+      } finally {
+        setPending(false);
+        busyRef.current = false;
+      }
+    },
+    [goHome],
+  );
+
+  const handleAnswer = useCallback(
+    (choice: number) => {
+      if (game.phase !== 'playing' || game.answers[game.index] !== null) return;
+      const { sessionId } = game;
+      const questionId = game.questions[game.index].id;
+      const submit = (): void => {
+        void runQuizRequest(async () => {
+          const answer = await api.submitAnswer(sessionId, questionId, choice);
+          dispatch({ type: 'answer', result: answer });
+        }, submit);
+      };
+      submit();
+    },
+    [game, runQuizRequest],
+  );
 
   const handleNext = useCallback(() => {
-    const now = Date.now();
-    if (game.phase === 'playing' && isLastQuestion(game) && game.answers[game.index] !== null) {
-      if (savedRef.current) return;
-      savedRef.current = true;
-      const summary = scoreAnswers(
-        game.questions.map((p) => p.question),
-        game.answers,
-      );
-      const record: ScoreRecord = {
-        id: crypto.randomUUID(),
-        nickname: game.nickname,
-        score: summary.score,
-        correctByCategory: summary.correctByCategory,
-        durationSec: durationSec(game.startedAt, now),
-        createdAt: new Date(now).toISOString(),
-      };
-      const { rank, total } = store.save(record);
-      setResult({ record, summary, rank, totalRecords: total });
+    if (game.phase !== 'playing' || game.answers[game.index] === null) return;
+    if (!isLastQuestion(game)) {
+      setQuizError(null);
+      dispatch({ type: 'next' });
+      return;
     }
-    dispatch({ type: 'next', now });
-  }, [game]);
+    // '결과 보기': 서버가 20문제 채점 결과로 기록을 저장하고 순위를 알려 준다. (F-14)
+    const { sessionId } = game;
+    const finish = (): void => {
+      void runQuizRequest(async () => {
+        setResult(await api.finishSession(sessionId));
+        dispatch({ type: 'next' });
+      }, finish);
+    };
+    finish();
+  }, [game, runQuizRequest]);
 
-  const goHome = useCallback(() => {
-    setShowLeaderboard(false);
-    dispatch({ type: 'reset' });
-  }, []);
-
-  // F-19: 게임 중 새로고침·닫기 시 확인 창 (이탈한 판은 저장하지 않음)
+  // F-19: 게임 중 새로고침·닫기 시 확인 창 (이탈한 판은 서버가 기록하지 않음)
   const playing = game.phase === 'playing';
   useEffect(() => {
     if (!playing) return;
@@ -81,33 +133,38 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [playing]);
 
-  const leaderboardRecords = useMemo(() => (showLeaderboard ? store.load() : []), [showLeaderboard]);
-
   let screen;
   if (showLeaderboard) {
     screen = (
       <LeaderboardScreen
-        records={leaderboardRecords}
+        load={api.getLeaderboard}
+        describeError={errorMessage}
         highlightId={result?.record.id ?? null}
         onHome={goHome}
-        onPlayAgain={result ? () => startGame(result.record.nickname) : undefined}
+        onPlayAgain={result ? () => void startGame(result.record.nickname) : undefined}
       />
     );
   } else if (game.phase === 'playing') {
-    screen = <QuizScreen key={game.startedAt} state={game} onAnswer={handleAnswer} onNext={handleNext} />;
+    screen = (
+      <QuizScreen
+        key={game.sessionId}
+        state={game}
+        onAnswer={handleAnswer}
+        onNext={handleNext}
+        pending={pending}
+        error={quizError}
+      />
+    );
   } else if (game.phase === 'finished' && result) {
     screen = (
       <ResultScreen
         nickname={game.nickname}
-        summary={result.summary}
+        summary={summarizeRecord(result.record, game.questions)}
         durationSec={result.record.durationSec}
         rank={result.rank}
-        totalRecords={result.totalRecords}
-        wrong={wrongAnswers(
-          game.questions.map((p) => p.question),
-          game.answers,
-        )}
-        onPlayAgain={() => startGame(game.nickname)}
+        totalRecords={result.total}
+        wrong={wrongAnswersFromResults(game.questions, game.answers)}
+        onPlayAgain={() => void startGame(game.nickname)}
         onShowLeaderboard={() => setShowLeaderboard(true)}
       />
     );
@@ -115,8 +172,10 @@ export default function App() {
     screen = (
       <StartScreen
         initialNickname={nickname}
-        onStart={startGame}
+        onStart={(name) => void startGame(name)}
         onShowLeaderboard={() => setShowLeaderboard(true)}
+        busy={starting}
+        error={startError}
       />
     );
   }

@@ -1,4 +1,4 @@
-import { CATEGORIES, type CategoryCounts, type Question } from './types';
+import { CATEGORIES, type Category, type CategoryCounts, type Question } from './types';
 
 export const POINTS_PER_CORRECT = 5;
 
@@ -43,6 +43,25 @@ export function scoreAnswers(
     correctCount,
     total: questions.length,
     correctByCategory,
+    totalByCategory,
+  };
+}
+
+/**
+ * 서버가 저장한 기록(카테고리별 맞힌 개수)과 출제된 문제의 카테고리로 결과 화면용 요약을 만든다.
+ * 점수는 서버 기록 값을 그대로 쓴다.
+ */
+export function summarizeRecord(
+  record: { score: number; correctByCategory: CategoryCounts },
+  questions: readonly { category: Category }[],
+): ScoreSummary {
+  const totalByCategory = emptyCounts();
+  for (const q of questions) totalByCategory[q.category]++;
+  return {
+    score: record.score,
+    correctCount: CATEGORIES.reduce((sum, c) => sum + record.correctByCategory[c], 0),
+    total: questions.length,
+    correctByCategory: record.correctByCategory,
     totalByCategory,
   };
 }

@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
-import type { GameState } from '../lib/game';
-import { scoreAnswers } from '../lib/scoring';
+import { ErrorNotice } from '../components/ErrorNotice';
+import { currentScore, type GameState } from '../lib/game';
 import { CATEGORY_LABEL } from '../lib/types';
 import styles from './QuizScreen.module.css';
 
@@ -10,23 +10,24 @@ type Playing = Extract<GameState, { phase: 'playing' }>;
 
 interface Props {
   state: Playing;
-  /** 원래 options 기준 인덱스 */
+  /** 화면 순서 기준 인덱스 (서버가 이미 섞어서 내려 준 순서) */
   onAnswer: (choice: number) => void;
   onNext: () => void;
+  /** 답 채점 또는 결과 저장을 서버에 요청하는 중 */
+  pending?: boolean;
+  /** 서버 요청이 실패했을 때의 안내와 다시 시도 */
+  error?: { message: string; onRetry?: () => void; retryLabel?: string } | null;
 }
 
-export function QuizScreen({ state, onAnswer, onNext }: Props) {
+export function QuizScreen({ state, onAnswer, onNext, pending = false, error = null }: Props) {
   const { questions, index, answers } = state;
-  const { question: q, optionOrder } = questions[index];
-  const choice = answers[index];
-  const answered = choice !== null;
-  const correct = answered && choice === q.answerIndex;
+  const q = questions[index];
+  const result = answers[index];
+  const answered = result !== null;
+  const correct = result?.correct ?? false;
   const isLast = index === questions.length - 1;
   const total = questions.length;
-  const score = scoreAnswers(
-    questions.map((p) => p.question),
-    answers,
-  ).score;
+  const score = currentScore(answers);
   const progress = ((index + (answered ? 1 : 0)) / total) * 100;
 
   const nextRef = useRef<HTMLButtonElement>(null);
@@ -44,9 +45,10 @@ export function QuizScreen({ state, onAnswer, onNext }: Props) {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (pending) return;
       if (!answered && /^[1-4]$/.test(e.key)) {
         e.preventDefault();
-        onAnswer(optionOrder[Number(e.key) - 1]);
+        onAnswer(Number(e.key) - 1);
       } else if (answered && e.key === 'Enter') {
         // 포커스된 버튼의 기본 클릭과 겹쳐 두 번 넘어가지 않도록 막는다.
         e.preventDefault();
@@ -55,9 +57,9 @@ export function QuizScreen({ state, onAnswer, onNext }: Props) {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [answered, optionOrder, onAnswer, onNext]);
+  }, [answered, pending, onAnswer, onNext]);
 
-  const correctText = q.options[q.answerIndex];
+  const correctText = result ? q.options[result.answerIndex] : '';
 
   return (
     <Card>
@@ -86,25 +88,25 @@ export function QuizScreen({ state, onAnswer, onNext }: Props) {
       </h2>
 
       <ol className={styles.options}>
-        {optionOrder.map((orig, i) => {
-          const isAnswer = orig === q.answerIndex;
-          const isChosen = orig === choice;
+        {q.options.map((text, i) => {
+          const isAnswer = result?.answerIndex === i;
+          const isChosen = result?.choice === i;
           const stateClass = answered && isAnswer ? styles.correct : answered && isChosen ? styles.wrong : '';
           const mark = answered && isAnswer ? '○' : answered && isChosen ? '×' : null;
           const srLabel = answered && isAnswer ? ' (정답)' : answered && isChosen ? ' (내가 고른 오답)' : '';
           return (
-            <li key={orig}>
+            <li key={i}>
               <button
                 type="button"
                 className={`${styles.option} ${stateClass}`}
-                disabled={answered}
-                onClick={() => onAnswer(orig)}
-                aria-label={`${i + 1}번. ${q.options[orig]}${srLabel}`}
+                disabled={answered || pending}
+                onClick={() => onAnswer(i)}
+                aria-label={`${i + 1}번. ${text}${srLabel}`}
               >
                 <span className={styles.key} aria-hidden="true">
                   {i + 1}
                 </span>
-                <span className={styles.text}>{q.options[orig]}</span>
+                <span className={styles.text}>{text}</span>
                 {mark && (
                   <span className={styles.mark} aria-hidden="true">
                     {mark}
@@ -122,14 +124,23 @@ export function QuizScreen({ state, onAnswer, onNext }: Props) {
             <p className={styles.verdict}>
               {correct ? '○ 정답!' : `× 오답입니다. 정답은 '${correctText}'`}
             </p>
-            <p className={styles.explanation}>{q.explanation}</p>
+            <p className={styles.explanation}>{result.explanation}</p>
           </div>
         )}
       </div>
 
+      {error && (
+        <ErrorNotice
+          message={error.message}
+          onRetry={error.onRetry}
+          retryLabel={error.retryLabel}
+          retrying={pending}
+        />
+      )}
+
       {answered && (
-        <Button ref={nextRef} block className={styles.next} onClick={onNext}>
-          {isLast ? '결과 보기' : '다음'}
+        <Button ref={nextRef} block className={styles.next} onClick={onNext} disabled={pending}>
+          {isLast ? (pending ? '결과 저장 중…' : '결과 보기') : '다음'}
         </Button>
       )}
     </Card>
