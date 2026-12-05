@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import type {
-  AnswerResult,
-  ApiErrorBody,
-  ApiErrorCode,
-  CreateSessionResponse,
-  FinishSessionResponse,
-  LeaderboardResponse,
-  PublicQuestion,
+import {
+  REPORT_COMMENT_MAX,
+  REPORT_REASONS,
+  type AnswerResult,
+  type ApiErrorBody,
+  type ApiErrorCode,
+  type CreateSessionResponse,
+  type FinishSessionResponse,
+  type LeaderboardResponse,
+  type PublicQuestion,
+  type ReportReason,
 } from '../../src/lib/apiTypes';
 import { durationSec } from '../../src/lib/game';
 import { LEADERBOARD_LIMIT, startOfWeek, type LeaderboardPeriod } from '../../src/lib/leaderboard';
@@ -30,6 +33,8 @@ export interface AppOptions {
   sessionRateLimit?: { max: number; windowMs: number };
   /** Express 'trust proxy' 설정. 기본 'loopback': 같은 기기의 Vite 프록시가 붙인 X-Forwarded-For만 믿는다. */
   trustProxy?: boolean | string | number;
+  /** 주면 빌드된 프론트엔드(dist)를 같은 서버에서 서비스한다. (LAN 베타 모드) */
+  clientDir?: string;
 }
 
 class HttpError extends Error {
@@ -52,6 +57,7 @@ export function createApp(options: AppOptions) {
     rng = Math.random,
     sessionRateLimit = { max: 10, windowMs: 60_000 },
     trustProxy = 'loopback',
+    clientDir,
   } = options;
   const store = createStore(db);
   const questionById = new Map(questions.map((q) => [q.id, q]));
@@ -119,6 +125,7 @@ export function createApp(options: AppOptions) {
       questionIds: game.map((p) => p.question.id),
       optionOrders: game.map((p) => p.optionOrder),
       startedAt: at.toISOString(),
+      isReplay: req.body?.replay === true,
     };
     store.insertSession(session);
 
@@ -215,9 +222,43 @@ export function createApp(options: AppOptions) {
     res.json({ period, ...store.leaderboard(period, startOfWeek(now()), LEADERBOARD_LIMIT) });
   });
 
+  // 베타 테스트: 문제 오류 신고. 답을 낸 뒤(정답·해설을 본 뒤)에만, 한 판에서 문제당 한 번 받는다.
+  app.post('/api/sessions/:id/reports', (req: Request<{ id: string }>, res: Response<{ ok: true }>) => {
+    const session = loadSession(req.params.id);
+    const { questionId, reason, comment = '' } = (req.body ?? {}) as {
+      questionId?: unknown;
+      reason?: unknown;
+      comment?: unknown;
+    };
+    if (
+      typeof questionId !== 'string' ||
+      !REPORT_REASONS.includes(reason as ReportReason) ||
+      typeof comment !== 'string' ||
+      comment.length > REPORT_COMMENT_MAX
+    ) {
+      throw new HttpError(400, 'bad_request', `신고 사유를 고르고, 설명은 ${REPORT_COMMENT_MAX}자 이내로 써 주세요.`);
+    }
+    const position = session.questionIds.indexOf(questionId);
+    if (position === -1) throw new HttpError(400, 'question_not_in_session', '이번 게임에 나온 문제가 아니에요.');
+    if (!store.getAnswers(session.id).some((a) => a.position === position)) {
+      throw new HttpError(409, 'not_answered_yet', '답을 고른 뒤에 신고할 수 있어요.');
+    }
+    const inserted = store.insertReport({
+      sessionId: session.id,
+      questionId,
+      reason: reason as ReportReason,
+      comment: comment.trim(),
+      createdAt: now().toISOString(),
+    });
+    if (!inserted) throw new HttpError(409, 'already_reported', '이 문제는 이미 신고했어요.');
+    res.status(201).json({ ok: true });
+  });
+
   app.use('/api', () => {
     throw new HttpError(404, 'not_found', '없는 API예요.');
   });
+
+  if (clientDir) app.use(express.static(clientDir));
 
   // Express 5는 동기 핸들러에서 던진 오류도 여기로 보낸다.
   app.use((err: unknown, _req: Request, res: Response<ApiErrorBody>, _next: NextFunction) => {

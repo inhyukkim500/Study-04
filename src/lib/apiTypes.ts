@@ -18,6 +18,8 @@ export interface PublicQuestion {
 /** POST /api/sessions */
 export interface CreateSessionRequest {
   nickname: string;
+  /** 결과·순위표 화면의 '다시 하기'로 시작한 판인가 (재플레이율 측정용) */
+  replay?: boolean;
 }
 
 export interface CreateSessionResponse {
@@ -63,6 +65,25 @@ export interface LeaderboardResponse {
   records: ScoreRecord[];
 }
 
+/** POST /api/sessions/:id/reports — 문제 오류 신고 (베타 테스트, PRD 성공 지표 '문제 오류 신고') */
+export const REPORT_REASONS = ['wrong_answer', 'wrong_explanation', 'ambiguous', 'other'] as const;
+export type ReportReason = (typeof REPORT_REASONS)[number];
+
+export const REPORT_REASON_LABEL: Record<ReportReason, string> = {
+  wrong_answer: '정답이 틀렸어요',
+  wrong_explanation: '해설이 틀렸어요',
+  ambiguous: '문제가 모호해요 (정답이 여러 개)',
+  other: '기타',
+};
+
+export const REPORT_COMMENT_MAX = 300;
+
+export interface SubmitReportRequest {
+  questionId: string;
+  reason: ReportReason;
+  comment?: string;
+}
+
 export type ApiErrorCode =
   | 'bad_request'
   | 'invalid_nickname'
@@ -72,6 +93,8 @@ export type ApiErrorCode =
   | 'question_not_in_session'
   | 'already_answered'
   | 'incomplete_session'
+  | 'not_answered_yet'
+  | 'already_reported'
   | 'not_found'
   | 'internal';
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import styles from './App.module.css';
 import { api, errorMessage, isRetryable } from './api/client';
-import type { FinishSessionResponse } from './lib/apiTypes';
+import type { FinishSessionResponse, ReportReason } from './lib/apiTypes';
 import { gameReducer, initialGameState, isLastQuestion } from './lib/game';
 import { wrongAnswersFromResults } from './lib/review';
 import { summarizeRecord } from './lib/scoring';
@@ -37,7 +37,8 @@ export default function App() {
     dispatch({ type: 'reset' });
   }, []);
 
-  const startGame = useCallback(async (name: string) => {
+  /** replay: 결과·순위표 화면의 '다시 하기'로 시작했는가 (재플레이율 측정) */
+  const startGame = useCallback(async (name: string, replay = false) => {
     if (busyRef.current) return;
     busyRef.current = true;
     saveLastNickname(name);
@@ -49,7 +50,7 @@ export default function App() {
     setStarting(true);
     dispatch({ type: 'reset' }); // 문제를 받는 동안은 시작 화면에서 기다린다.
     try {
-      const session = await api.createSession(name);
+      const session = await api.createSession(name, replay);
       dispatch({
         type: 'start',
         sessionId: session.sessionId,
@@ -121,6 +122,14 @@ export default function App() {
     finish();
   }, [game, runQuizRequest]);
 
+  const sessionId = game.phase === 'idle' ? null : game.sessionId;
+  const handleReport = useCallback(
+    async (questionId: string, reason: ReportReason, comment: string) => {
+      if (sessionId) await api.reportQuestion(sessionId, questionId, reason, comment);
+    },
+    [sessionId],
+  );
+
   // F-19: 게임 중 새로고침·닫기 시 확인 창 (이탈한 판은 서버가 기록하지 않음)
   const playing = game.phase === 'playing';
   useEffect(() => {
@@ -141,7 +150,7 @@ export default function App() {
         describeError={errorMessage}
         highlightId={result?.record.id ?? null}
         onHome={goHome}
-        onPlayAgain={result ? () => void startGame(result.record.nickname) : undefined}
+        onPlayAgain={result ? () => void startGame(result.record.nickname, true) : undefined}
       />
     );
   } else if (game.phase === 'playing') {
@@ -153,6 +162,8 @@ export default function App() {
         onNext={handleNext}
         pending={pending}
         error={quizError}
+        onReport={handleReport}
+        describeError={errorMessage}
       />
     );
   } else if (game.phase === 'finished' && result) {
@@ -164,7 +175,7 @@ export default function App() {
         rank={result.rank}
         totalRecords={result.total}
         wrong={wrongAnswersFromResults(game.questions, game.answers)}
-        onPlayAgain={() => void startGame(game.nickname)}
+        onPlayAgain={() => void startGame(game.nickname, true)}
         onShowLeaderboard={() => setShowLeaderboard(true)}
       />
     );

@@ -1,4 +1,7 @@
-import { resolve } from 'node:path';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import Database from 'better-sqlite3';
 import request from 'supertest';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AnswerResult, CreateSessionResponse, FinishSessionResponse, PublicQuestion } from '../../src/lib/apiTypes';
@@ -283,5 +286,80 @@ describe('GET /api/leaderboard (순위표)', () => {
 
   it('period 값이 잘못되면 400', async () => {
     expect((await request(app).get('/api/leaderboard?period=month')).status).toBe(400);
+  });
+});
+
+describe('POST /api/sessions/:id/reports (문제 오류 신고, 베타)', () => {
+  let session: CreateSessionResponse;
+  beforeEach(async () => {
+    session = (await createSession('신고자')).body as CreateSessionResponse;
+  });
+  const report = (body: object, id = session.sessionId) => request(app).post(`/api/sessions/${id}/reports`).send(body);
+  const answerFirst = () =>
+    request(app)
+      .post(`/api/sessions/${session.sessionId}/answers`)
+      .send({ questionId: session.questions[0].id, choice: 0 });
+
+  it('답을 낸 문제는 신고할 수 있고, 같은 판에서 같은 문제는 한 번만 받는다', async () => {
+    await answerFirst();
+    const q = session.questions[0];
+    const res = await report({ questionId: q.id, reason: 'wrong_answer', comment: '  출처가 다릅니다  ' });
+    expect(res.status).toBe(201);
+    expect(db.prepare('SELECT question_id, reason, comment FROM question_reports').all()).toEqual([
+      { question_id: q.id, reason: 'wrong_answer', comment: '출처가 다릅니다' },
+    ]);
+
+    const again = await report({ questionId: q.id, reason: 'other' });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe('already_reported');
+  });
+
+  it('답을 내기 전에는 신고할 수 없다', async () => {
+    const res = await report({ questionId: session.questions[0].id, reason: 'ambiguous' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('not_answered_yet');
+  });
+
+  it('사유가 없거나 설명이 너무 길거나 이번 판에 없는 문제면 400', async () => {
+    await answerFirst();
+    const q = session.questions[0];
+    expect((await report({ questionId: q.id, reason: 'boring' })).status).toBe(400);
+    expect((await report({ questionId: q.id, reason: 'other', comment: 'x'.repeat(301) })).status).toBe(400);
+    const outside = QUESTIONS.find((p) => !session.questions.some((s) => s.id === p.id))!;
+    expect((await report({ questionId: outside.id, reason: 'other' })).body.error).toBe('question_not_in_session');
+    expect((await report({ questionId: q.id, reason: 'other' }, 'nope')).status).toBe(404);
+  });
+});
+
+describe('재플레이 표시와 베타 모드', () => {
+  it("'다시 하기'로 시작한 판은 is_replay로 기록한다", async () => {
+    await request(app).post('/api/sessions').send({ nickname: '첫판' });
+    await request(app).post('/api/sessions').send({ nickname: '첫판', replay: true });
+    await request(app).post('/api/sessions').send({ nickname: '첫판', replay: 'yes' });
+    const rows = db.prepare('SELECT is_replay FROM sessions ORDER BY rowid').all();
+    expect(rows).toEqual([{ is_replay: 0 }, { is_replay: 1 }, { is_replay: 0 }]);
+  });
+
+  it('clientDir을 주면 빌드된 프론트엔드를 같은 서버에서 서비스한다', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'quiz-dist-'));
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><title>상식 퀴즈</title>');
+    const withClient = createApp({ db, questions: QUESTIONS, bannedWords: BANNED, clientDir: dir });
+    const page = await request(withClient).get('/');
+    expect(page.status).toBe(200);
+    expect(page.text).toContain('상식 퀴즈');
+    // API 경로는 그대로 JSON 404
+    expect((await request(withClient).get('/api/nope')).body.error).toBe('not_found');
+  });
+
+  it('예전 스키마(is_replay 없음)의 DB 파일도 열면서 열을 더한다', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'quiz-db-')), 'old.db');
+    const old = new Database(file);
+    old.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, nickname TEXT NOT NULL, client_ip TEXT NOT NULL,
+      question_ids TEXT NOT NULL, option_orders TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT)`);
+    old.close();
+    const migrated = openDatabase(file);
+    const columns = migrated.prepare<[], { name: string }>('PRAGMA table_info(sessions)').all().map((c) => c.name);
+    expect(columns).toContain('is_replay');
+    migrated.close();
   });
 });

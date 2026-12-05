@@ -53,8 +53,8 @@ export function createStore(db: Db) {
       'SELECT COUNT(*) AS n FROM sessions WHERE client_ip = ? AND started_at > ?',
     ),
     insertSession: db.prepare(
-      `INSERT INTO sessions (id, nickname, client_ip, question_ids, option_orders, started_at)
-       VALUES (@id, @nickname, @clientIp, @questionIds, @optionOrders, @startedAt)`,
+      `INSERT INTO sessions (id, nickname, client_ip, question_ids, option_orders, started_at, is_replay)
+       VALUES (@id, @nickname, @clientIp, @questionIds, @optionOrders, @startedAt, @isReplay)`,
     ),
     getSession: db.prepare<
       [string],
@@ -92,6 +92,10 @@ export function createStore(db: Db) {
        VALUES (@id, @sessionId, @nickname, @score, @correctByCategory, @durationSec, @createdAt)`,
     ),
     finishSession: db.prepare('UPDATE sessions SET finished_at = ? WHERE id = ?'),
+    insertReport: db.prepare(
+      `INSERT INTO question_reports (session_id, question_id, reason, comment, created_at)
+       VALUES (@sessionId, @questionId, @reason, @comment, @createdAt)`,
+    ),
     countBetter: db.prepare<
       { score: number; durationSec: number; createdAt: string; rowid: number },
       { n: number }
@@ -132,7 +136,7 @@ export function createStore(db: Db) {
       return stmts.countRecentSessions.get(clientIp, sinceIso)!.n;
     },
 
-    insertSession(s: Omit<SessionRow, 'finishedAt'> & { clientIp: string }): void {
+    insertSession(s: Omit<SessionRow, 'finishedAt'> & { clientIp: string; isReplay: boolean }): void {
       stmts.insertSession.run({
         id: s.id,
         nickname: s.nickname,
@@ -140,7 +144,19 @@ export function createStore(db: Db) {
         questionIds: JSON.stringify(s.questionIds),
         optionOrders: JSON.stringify(s.optionOrders),
         startedAt: s.startedAt,
+        isReplay: s.isReplay ? 1 : 0,
       });
+    },
+
+    /** 같은 판에서 같은 문제를 이미 신고했으면 false */
+    insertReport(r: { sessionId: string; questionId: string; reason: string; comment: string; createdAt: string }): boolean {
+      try {
+        stmts.insertReport.run(r);
+        return true;
+      } catch (e) {
+        if ((e as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') return false;
+        throw e;
+      }
     },
 
     getSession(id: string): SessionRow | null {

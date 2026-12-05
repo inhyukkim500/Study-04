@@ -10,6 +10,7 @@ The product spec (in Korean) is `상식 퀴즈 게임 PRD.md` at the repo root. 
 
 - `npm run setup`: install dependencies for both the client and `server/` (they are separate npm packages)
 - `npm run dev:all`: start the client (5173) and the API (3001) together. Vite proxies `/api` to the API. `npm run dev` starts the client alone, but then every API call fails.
+- `npm run beta`: LAN beta mode (milestone 4). It builds the client, then serves the client and API together on port 3001 for devices on the same Wi-Fi, using `server/data/beta.db`. `npm run beta:report` writes `beta-report.md` (gitignored because it holds tester data). The procedure is in `docs/beta-test.md`.
 - `npm run test:all`: client unit tests, server integration tests (supertest) and server type check
 - `npm run test:server`, or inside `server/`: `npx vitest run -t "순위표"`
 - `npm test`: run all Vitest unit tests once (`npm run test:watch` for watch mode)
@@ -34,6 +35,7 @@ The server reuses `src/lib/` by relative import (`../../src/lib/...`), so code t
   - The duration runs from session creation to the 20th answer, in server time. `finish` is idempotent: one record per session.
   - Leaderboard order in SQL is `score DESC, duration_sec ASC, created_at ASC, rowid ASC`. Keep it in sync with `compareRecords`. "This week" uses the server's local time.
   - Rate limit: at most 10 sessions per IP per rolling minute (counted from the `sessions` table). `trust proxy` is `loopback`, so the Vite proxy's `X-Forwarded-For` is trusted.
+  - Beta (milestone 4): `POST /api/sessions/:id/reports` takes problem reports, only after that question is answered and once per question per session. `sessions.is_replay` marks games started from "다시 하기", for the replay rate. `db.ts` `migrate()` adds new columns to existing DB files. `betaReport.ts` builds the report: PRD metrics, plus per-question accuracy flags with thresholds in `THRESHOLDS`.
 - `server/data/banned-words.txt`: nickname blocklist, one word per line, substring match, case-insensitive. Restart the server to apply changes.
 - `src/screens/`: one component and one `.module.css` per screen. `QuizScreen` also renders the feedback and handles keyboard input (1–4, Enter).
 - `src/data/questions.json`: the 120-question pool. The server loads it at startup. The client must **not** import it, or the answers end up in the bundle. `src/lib/questions.test.ts` checks its shape (30 per category, unique IDs, 4 distinct options, valid `answerIndex`, `difficulty` present), so new questions must pass it.
@@ -52,7 +54,7 @@ The server reuses `src/lib/` by relative import (`../../src/lib/...`), so code t
 - **Score on the server.** The client sends only question IDs and chosen answers. The server checks them against the answers and computes and stores the score. Never send `answerIndex` to the client before that question's answer has been submitted. This shapes the API: fetching questions and checking answers must be separate calls.
 - **Questions are data, not code.** Store questions in a JSON file or a DB table that follows the `Question` model (`id` like `hist-001`, `category`, `question`, `options[4]`, `answerIndex`, `explanation`, optional `difficulty`). Adding a question must not require a code change. The target pool is at least 30 per category.
 - **Data models:** `Question`, `GameSession` (kept on the client during play) and `ScoreRecord` (holds `correctByCategory` and `durationSec`). Field definitions are in the PRD's "데이터 모델" section.
-- **Milestone order:** milestone 3 (server scoring, global leaderboard, nickname filter) is done. Next is milestone 4 (beta test).
+- **Milestone order:** milestone 3 is done. The milestone 4 tooling (LAN beta mode, problem reports, beta report) is in place. Next: real testers play, then questions are adjusted from `beta-report.md`.
 
 ## Non-functional requirements that affect implementation
 

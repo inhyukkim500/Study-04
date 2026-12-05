@@ -1,3 +1,5 @@
 node_modules
 dist
 *.local
+# 베타 리포트: 테스터 닉네임·신고 내용이 들어 있다
+beta-report.md

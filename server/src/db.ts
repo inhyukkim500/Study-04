@@ -36,7 +36,27 @@ CREATE TABLE IF NOT EXISTS score_records (
 );
 CREATE INDEX IF NOT EXISTS score_records_rank ON score_records (score DESC, duration_sec ASC, created_at ASC);
 CREATE INDEX IF NOT EXISTS score_records_created ON score_records (created_at);
+
+-- 베타 테스트: 문제 오류 신고. 한 판에서 한 문제당 한 번.
+CREATE TABLE IF NOT EXISTS question_reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id  TEXT NOT NULL REFERENCES sessions (id),
+  question_id TEXT NOT NULL,
+  reason      TEXT NOT NULL,
+  comment     TEXT NOT NULL DEFAULT '',
+  created_at  TEXT NOT NULL,
+  UNIQUE (session_id, question_id)
+);
 `;
+
+/** 예전 스키마로 만든 DB에 새 열을 더한다. */
+function migrate(db: Database.Database): void {
+  const sessionColumns = db.prepare<[], { name: string }>('PRAGMA table_info(sessions)').all();
+  if (!sessionColumns.some((c) => c.name === 'is_replay')) {
+    // '다시 하기'로 시작한 판인지 (재플레이율 측정용)
+    db.exec('ALTER TABLE sessions ADD COLUMN is_replay INTEGER NOT NULL DEFAULT 0');
+  }
+}
 
 /** 파일 경로 또는 ':memory:'로 DB를 열고 스키마를 만든다. */
 export function openDatabase(file: string): Db {
@@ -44,5 +64,6 @@ export function openDatabase(file: string): Db {
   if (file !== ':memory:') db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }

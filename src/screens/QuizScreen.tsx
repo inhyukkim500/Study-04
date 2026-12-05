@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Button } from '../components/Button';
 import { Card } from '../components/Card';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { ReportProblem } from '../components/ReportProblem';
+import type { ReportReason } from '../lib/apiTypes';
 import { currentScore, type GameState } from '../lib/game';
 import { CATEGORY_LABEL } from '../lib/types';
 import styles from './QuizScreen.module.css';
@@ -17,9 +19,20 @@ interface Props {
   pending?: boolean;
   /** 서버 요청이 실패했을 때의 안내와 다시 시도 */
   error?: { message: string; onRetry?: () => void; retryLabel?: string } | null;
+  /** 베타 테스트: 지금 문제의 오류 신고. 주지 않으면 신고 버튼을 숨긴다. */
+  onReport?: (questionId: string, reason: ReportReason, comment: string) => Promise<void>;
+  describeError?: (e: unknown) => string;
 }
 
-export function QuizScreen({ state, onAnswer, onNext, pending = false, error = null }: Props) {
+export function QuizScreen({
+  state,
+  onAnswer,
+  onNext,
+  pending = false,
+  error = null,
+  onReport,
+  describeError = String,
+}: Props) {
   const { questions, index, answers } = state;
   const q = questions[index];
   const result = answers[index];
@@ -46,6 +59,9 @@ export function QuizScreen({ state, onAnswer, onNext, pending = false, error = n
     function onKeyDown(e: KeyboardEvent) {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       if (pending) return;
+      // 입력란·신고 양식 안에서 친 글자와 Enter는 단축키로 쓰지 않는다.
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"], [data-no-shortcuts]')) return;
       if (!answered && /^[1-4]$/.test(e.key)) {
         e.preventDefault();
         onAnswer(Number(e.key) - 1);
@@ -128,6 +144,14 @@ export function QuizScreen({ state, onAnswer, onNext, pending = false, error = n
           </div>
         )}
       </div>
+
+      {answered && onReport && (
+        <ReportProblem
+          key={q.id}
+          onSubmit={(reason, comment) => onReport(q.id, reason, comment)}
+          describeError={describeError}
+        />
+      )}
 
       {error && (
         <ErrorNotice

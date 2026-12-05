@@ -5,6 +5,7 @@ import type {
   CreateSessionResponse,
   FinishSessionResponse,
   LeaderboardResponse,
+  ReportReason,
 } from '../lib/apiTypes';
 import type { LeaderboardPeriod } from '../lib/leaderboard';
 
@@ -58,8 +59,9 @@ async function request<T>(path: string, init?: { method?: string; body?: unknown
 }
 
 export const api = {
-  createSession(nickname: string): Promise<CreateSessionResponse> {
-    return request('/sessions', { method: 'POST', body: { nickname } });
+  /** replay: 결과·순위표 화면의 '다시 하기'로 시작했는가 (재플레이율 측정) */
+  createSession(nickname: string, replay = false): Promise<CreateSessionResponse> {
+    return request('/sessions', { method: 'POST', body: { nickname, replay } });
   },
 
   /**
@@ -80,6 +82,14 @@ export const api = {
 
   finishSession(sessionId: string): Promise<FinishSessionResponse> {
     return request(`/sessions/${encodeURIComponent(sessionId)}/finish`, { method: 'POST' });
+  },
+
+  /** 베타 테스트: 문제 오류 신고 */
+  async reportQuestion(sessionId: string, questionId: string, reason: ReportReason, comment: string): Promise<void> {
+    await request(`/sessions/${encodeURIComponent(sessionId)}/reports`, {
+      method: 'POST',
+      body: { questionId, reason, comment },
+    });
   },
 
   getLeaderboard(period: LeaderboardPeriod): Promise<LeaderboardResponse> {
