@@ -1,0 +1,137 @@
+import { useEffect, useRef } from 'react';
+import { Button } from '../components/Button';
+import { Card } from '../components/Card';
+import type { GameState } from '../lib/game';
+import { scoreAnswers } from '../lib/scoring';
+import { CATEGORY_LABEL } from '../lib/types';
+import styles from './QuizScreen.module.css';
+
+type Playing = Extract<GameState, { phase: 'playing' }>;
+
+interface Props {
+  state: Playing;
+  /** 원래 options 기준 인덱스 */
+  onAnswer: (choice: number) => void;
+  onNext: () => void;
+}
+
+export function QuizScreen({ state, onAnswer, onNext }: Props) {
+  const { questions, index, answers } = state;
+  const { question: q, optionOrder } = questions[index];
+  const choice = answers[index];
+  const answered = choice !== null;
+  const correct = answered && choice === q.answerIndex;
+  const isLast = index === questions.length - 1;
+  const total = questions.length;
+  const score = scoreAnswers(
+    questions.map((p) => p.question),
+    answers,
+  ).score;
+  const progress = ((index + (answered ? 1 : 0)) / total) * 100;
+
+  const nextRef = useRef<HTMLButtonElement>(null);
+  const questionRef = useRef<HTMLHeadingElement>(null);
+
+  // 답하면 '다음' 버튼으로, 새 문제가 나오면 문제 본문으로 포커스를 옮긴다.
+  useEffect(() => {
+    if (answered) nextRef.current?.focus();
+  }, [answered]);
+  useEffect(() => {
+    questionRef.current?.focus();
+  }, [index]);
+
+  // 키보드: 1~4로 답, Enter로 다음 (접근성 요구사항)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (!answered && /^[1-4]$/.test(e.key)) {
+        e.preventDefault();
+        onAnswer(optionOrder[Number(e.key) - 1]);
+      } else if (answered && e.key === 'Enter') {
+        // 포커스된 버튼의 기본 클릭과 겹쳐 두 번 넘어가지 않도록 막는다.
+        e.preventDefault();
+        onNext();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [answered, optionOrder, onAnswer, onNext]);
+
+  const correctText = q.options[q.answerIndex];
+
+  return (
+    <Card>
+      <header className={styles.header}>
+        <div className={styles.meta}>
+          <span className={styles.category}>{CATEGORY_LABEL[q.category]}</span>
+          <span className={styles.progressText} aria-label={`${total}문제 중 ${index + 1}번째`}>
+            {index + 1} / {total}
+          </span>
+          <span className={styles.score}>{score}점</span>
+        </div>
+        <div
+          className={styles.bar}
+          role="progressbar"
+          aria-label="진행도"
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={index + (answered ? 1 : 0)}
+        >
+          <div className={styles.barFill} style={{ width: `${progress}%` }} />
+        </div>
+      </header>
+
+      <h2 className={styles.question} ref={questionRef} tabIndex={-1}>
+        {q.question}
+      </h2>
+
+      <ol className={styles.options}>
+        {optionOrder.map((orig, i) => {
+          const isAnswer = orig === q.answerIndex;
+          const isChosen = orig === choice;
+          const stateClass = answered && isAnswer ? styles.correct : answered && isChosen ? styles.wrong : '';
+          const mark = answered && isAnswer ? '○' : answered && isChosen ? '×' : null;
+          const srLabel = answered && isAnswer ? ' (정답)' : answered && isChosen ? ' (내가 고른 오답)' : '';
+          return (
+            <li key={orig}>
+              <button
+                type="button"
+                className={`${styles.option} ${stateClass}`}
+                disabled={answered}
+                onClick={() => onAnswer(orig)}
+                aria-label={`${i + 1}번. ${q.options[orig]}${srLabel}`}
+              >
+                <span className={styles.key} aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className={styles.text}>{q.options[orig]}</span>
+                {mark && (
+                  <span className={styles.mark} aria-hidden="true">
+                    {mark}
+                  </span>
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div aria-live="polite">
+        {answered && (
+          <div className={`${styles.feedback} ${correct ? styles.feedbackCorrect : styles.feedbackWrong}`}>
+            <p className={styles.verdict}>
+              {correct ? '○ 정답!' : `× 오답입니다. 정답은 '${correctText}'`}
+            </p>
+            <p className={styles.explanation}>{q.explanation}</p>
+          </div>
+        )}
+      </div>
+
+      {answered && (
+        <Button ref={nextRef} block className={styles.next} onClick={onNext}>
+          {isLast ? '결과 보기' : '다음'}
+        </Button>
+      )}
+    </Card>
+  );
+}

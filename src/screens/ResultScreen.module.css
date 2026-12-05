@@ -1,0 +1,159 @@
+.title {
+  font-size: 1.5rem;
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+.nickname {
+  text-align: center;
+  color: var(--color-muted);
+  margin-bottom: 16px;
+}
+
+.score {
+  text-align: center;
+  font-size: 3rem;
+  font-weight: 800;
+  color: var(--color-primary);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.score small {
+  font-size: 1.25rem;
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.rank {
+  text-align: center;
+  font-weight: 700;
+  margin: 8px 0 20px;
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 0 20px;
+}
+
+.stat {
+  background: var(--color-bg);
+  border-radius: var(--radius);
+  padding: 12px;
+  text-align: center;
+}
+
+.stat dt {
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+}
+
+.stat dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionTitle {
+  font-size: 1.0625rem;
+  margin-bottom: 8px;
+}
+
+.categories {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 24px;
+  display: grid;
+  gap: 10px;
+}
+
+.categoryRow {
+  display: grid;
+  grid-template-columns: 5.5em 1fr 3.5em;
+  align-items: center;
+  gap: 10px;
+}
+
+.categoryBar {
+  height: 10px;
+  background: var(--color-border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.categoryFill {
+  height: 100%;
+  background: var(--color-correct);
+}
+
+.categoryCount {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.perfect {
+  color: var(--color-correct);
+  font-weight: 700;
+  margin-bottom: 24px;
+}
+
+.review {
+  margin-bottom: 24px;
+}
+
+.reviewList {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  display: grid;
+  gap: 12px;
+}
+
+.reviewItem {
+  padding: 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--color-border);
+  display: grid;
+  gap: 4px;
+  word-break: keep-all;
+}
+
+.reviewCategory {
+  justify-self: start;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: #e6ebfb;
+  color: var(--color-primary);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+
+.reviewQuestion {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.reviewMine {
+  color: var(--color-wrong);
+  font-weight: 600;
+}
+
+.reviewAnswer {
+  color: var(--color-correct);
+  font-weight: 600;
+}
+
+.reviewExplanation {
+  color: var(--color-muted);
+  font-size: 0.9375rem;
+}
